@@ -1,50 +1,62 @@
 # Resource Requirement Definition, deployment
 
-Frontend: static HTML in `public/`
-Backend: Netlify Functions in `netlify/functions/`
-Database: Netlify Blobs, no external service, no keys in the browser
+Frontend: static HTML in `docs/`, hosted on GitHub Pages
+Backend: Google Apps Script web app, code in `apps-script/Code.gs`
+Database: a Google Sheet in Prowesstics' Google Drive
 
 ## How access works
 
 - Anyone with a valid email address plus the common access code can sign in
-- Each email gets its own separate record in the database
+- Each email gets its own separate record in the Sheet
 - One admin code opens the Prowesstics view: the response register and Excel export
-- The two codes are held as Netlify environment variables, never in the page source
+- The two codes are held as Apps Script Script Properties, never in the page source
 
-## Deploy, one time
+## Set up the Google Sheet, one time
 
-1. Create a GitHub repository and push these files, keeping the folder structure
-2. On netlify.com, Add new site, Import an existing project, pick the repository
-3. Build command: leave empty. Publish directory: `public`. Deploy
-4. Site configuration, Environment variables, add three:
+1. In Google Drive, create a new Google Sheet, for example "Resource requirement responses"
+2. Extensions, Apps Script. Delete the sample code, paste all of `apps-script/Code.gs`, save
+3. Project Settings (gear icon), Script Properties, add three:
 
-   | Key | Value |
+   | Property | Value |
    |---|---|
-   | ACCESS_PIN | a four digit code |
-   | ADMIN_PIN | a different four digit code |
+   | ACCESS_PIN | a four digit code for clients |
+   | ADMIN_PIN | a different four digit code for Prowesstics |
    | TOKEN_SECRET | a long random string |
 
-5. Deploys, Trigger deploy, Clear cache and deploy site
+4. Deploy, New deployment, type Web app
+   - Execute as: Me
+   - Who has access: Anyone
+   - Deploy, authorise with your Google account, copy the Web app URL
+5. Put that URL in `docs/config.js` between the quotes and push to `main`
 
 ADMIN_PIN must differ from ACCESS_PIN, otherwise every respondent sees every response.
 
+## Hosting
+
+GitHub Pages publishes the `docs/` folder of `main` (Settings, Pages, Deploy from a branch).
+Live: https://harish-e-g.github.io/prowesstics-resource-requirement/
+
 ## Changing the codes later
 
-Edit the environment variable and redeploy. No code change.
+Edit the Script Property. It takes effect at once, no redeploy.
 
-## Endpoints
+## Changing the backend code later
 
-- `POST /api/auth` email and code, returns a signed session token valid 30 days
-- `GET  /api/data?scope=me` the signed in person's own record
-- `PUT  /api/data` saves the signed in person's record
-- `GET  /api/data?scope=all` admin only, every record
-- `GET  /api/export` admin only, Excel workbook of all responses
-- `GET  /api/export?email=...` admin only, Excel workbook for one person
+Edit Code.gs in the Apps Script editor, then Deploy, Manage deployments, edit the existing
+deployment and choose New version. The URL stays the same.
 
-## The Excel file
-
-Opens in Numbers, Excel and Sheets. Three kinds of sheet:
+## The Sheet
 
 - Summary: one row per respondent with progress, submitted time and lock state
-- All responses: every question and answer for everyone, with a filter row
-- One sheet per respondent, their questions and answers alone
+- Responses: every question and answer for everyone
+- Store: the raw saved records the form reads back. Do not edit by hand
+
+The admin view's Excel export still produces the same workbook as before.
+
+## Routes
+
+The form posts JSON `{route, method, query, token, body}` to the web app URL.
+
+- `auth` email and code, returns a signed session token valid 30 days
+- `data` GET `scope=me` own record, `scope=shared`, admin `scope=all` or `scope=one&email=`
+- `data` PUT saves own record; admin may save any record or `scope=shared`

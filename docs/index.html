@@ -425,6 +425,7 @@ textarea::placeholder,input::placeholder{color:#000;opacity:.62;font-style:itali
 
 <div class="toast" id="toast"></div>
 
+<script src="config.js"></script>
 <script>
 /* ---------- Schema ---------- */
 const OPT_SKILLS = [
@@ -691,7 +692,7 @@ const SECTIONS = [
 ];
 
 /* ---------- State ---------- */
-const API = "/api";
+const API = window.REQ_API || "";
 let TOKEN = null, ME = null, role = "client";
 let REC = {email:"", name:"", answers:{}, rows:[], meta:{}};
 let SHARED = {recommendations:{}, notes:{}};
@@ -721,17 +722,28 @@ function seedDefaults(){
   });
 }
 
+/* Calls the Google Apps Script web app behind the Google Sheet.
+   Requests go as text/plain POST so the browser needs no CORS preflight;
+   the session token travels in the body because Apps Script cannot read headers. */
 async function api(path, opts){
   opts = opts || {};
-  const headers = Object.assign({"content-type":"application/json"}, opts.headers || {});
-  if(TOKEN) headers.authorization = "Bearer " + TOKEN;
-  const res = await fetch(API + path, Object.assign({}, opts, {headers}));
-  if(!res.ok){
-    let msg = "Request failed";
-    try{ msg = (await res.json()).error || msg; }catch(e){}
-    const err = new Error(msg); err.status = res.status; throw err;
-  }
-  return res.json();
+  if(!API) throw new Error("The form is not connected to its Google Sheet yet");
+  const u = new URL(path, "https://form.local");
+  const payload = {
+    route: u.pathname.replace(/^\//, ""),
+    method: (opts.method || "GET").toUpperCase(),
+    query: Object.fromEntries(u.searchParams),
+    token: TOKEN || null,
+    body: opts.body ? JSON.parse(opts.body) : null
+  };
+  let out;
+  try{
+    const res = await fetch(API, {method:"POST", headers:{"content-type":"text/plain;charset=utf-8"},
+                                  body: JSON.stringify(payload)});
+    out = await res.json();
+  }catch(e){ const err = new Error("Request failed"); err.status = 0; throw err; }
+  if(out && out.error){ const err = new Error(out.error); err.status = out.status || 400; throw err; }
+  return out;
 }
 
 /* ---------- Sync ---------- */
@@ -1081,24 +1093,56 @@ function downloadReport(rec){
 }
 
 function csvCell(v){ return '"' + String(v).replace(/"/g,'""') + '"'; }
+/* Excel export is built in the browser from the register the admin can already read. */
+function loadXLSX(){
+  if(window.XLSX) return Promise.resolve(window.XLSX);
+  return new Promise((ok, fail)=>{
+    const sc = document.createElement("script");
+    sc.src = "https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js";
+    sc.onload = ()=> ok(window.XLSX); sc.onerror = fail;
+    document.head.appendChild(sc);
+  });
+}
 async function downloadExcel(email){
   try{
     setSync("saving","Building Excel");
-    const res = await fetch(API + "/export" + (email ? "?email=" + encodeURIComponent(email) : ""),
-                            {headers:{authorization:"Bearer " + TOKEN}});
-    if(!res.ok){
-      let m = "Export failed";
-      try{ m = (await res.json()).error || m; }catch(e){}
-      setSync("ok","Ready"); toast(m); return;
-    }
-    const blob = await res.blob();
-    const cd = res.headers.get("content-disposition") || "";
-    const match = cd.match(/filename="([^"]+)"/);
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = match ? match[1] : "requirement-responses.xlsx";
-    a.click();
-    URL.revokeObjectURL(a.href);
+    const XL = await loadXLSX();
+    const only = String(email || "").toLowerCase();
+    const all = (await api("/data?scope=all")).records || [];
+    const records = all.filter(r=> !only || String(r.email).toLowerCase() === only)
+                       .sort((a,b)=> String(a.name||"").localeCompare(String(b.name||"")));
+    if(!records.length){ setSync("ok","Ready"); toast("No responses recorded yet"); return; }
+    const when = v => v ? new Date(v).toLocaleString("en-GB") : "";
+    const sheetName = n => String(n).replace(/[\\\/\?\*\[\]:]/g, " ").slice(0, 28) || "Sheet";
+    const wb = XL.utils.book_new();
+    const summary = [["Respondent","Email","Questions answered","Submitted","Status","Last updated"]];
+    records.forEach(r=>{
+      const rows = r.rows || [];
+      const answered = rows.filter(x => x.a && x.a !== "Not answered").length;
+      summary.push([r.name||"", r.email||"", answered + " of " + rows.length,
+        r.meta && r.meta.submittedAt ? when(r.meta.submittedAt) : "Not submitted",
+        r.meta && r.meta.locked ? "Locked" : "Open", when(r.updatedAt)]);
+    });
+    const ws1 = XL.utils.aoa_to_sheet(summary);
+    ws1["!cols"] = [{wch:24},{wch:34},{wch:20},{wch:22},{wch:12},{wch:22}];
+    XL.utils.book_append_sheet(wb, ws1, "Summary");
+    const rowsAll = [["Respondent","Email","Section","Question","Answer"]];
+    records.forEach(r=> (r.rows||[]).forEach(x=> rowsAll.push([r.name||"", r.email||"", x.section, x.q, x.a])));
+    const ws2 = XL.utils.aoa_to_sheet(rowsAll);
+    ws2["!cols"] = [{wch:22},{wch:32},{wch:34},{wch:66},{wch:70}];
+    ws2["!autofilter"] = {ref: XL.utils.encode_range({s:{r:0,c:0}, e:{r:rowsAll.length-1, c:4}})};
+    XL.utils.book_append_sheet(wb, ws2, "All responses");
+    records.forEach((r, i)=>{
+      const rows = [["Section","Question","Answer"]];
+      (r.rows||[]).forEach(x=> rows.push([x.section, x.q, x.a]));
+      const ws = XL.utils.aoa_to_sheet(rows);
+      ws["!cols"] = [{wch:34},{wch:66},{wch:70}];
+      XL.utils.book_append_sheet(wb, ws, sheetName(r.name || ("Person " + (i+1))));
+    });
+    const stamp = new Date().toISOString().slice(0,10);
+    XL.writeFile(wb, only
+      ? "requirement-" + only.split("@")[0].replace(/[^a-z0-9]+/g,"-") + "-" + stamp + ".xlsx"
+      : "requirement-all-responses-" + stamp + ".xlsx");
     setSync("ok","Ready");
     toast("Excel downloaded");
   }catch(e){ setSync("ok","Ready"); toast("Export failed"); }
@@ -1358,9 +1402,7 @@ $("#pinInput").onkeydown = e => { if(e.key==="Enter") tryPin(); };
 async function tryPin(){
   const v = $("#pinInput").value.trim();
   try{
-    const res = await fetch(API + "/auth", {method:"POST", headers:{"content-type":"application/json"},
-      body: JSON.stringify({email:(ME && ME.email) || REC.email, pin:v})});
-    if(!res.ok) throw new Error("bad code");
+    await api("/auth", {method:"POST", body: JSON.stringify({email:(ME && ME.email) || REC.email, pin:v})});
     M().locked = false;
     logEvent("reopened for editing");
     queueSave();
