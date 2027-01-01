@@ -9,27 +9,24 @@ Database: a Google Sheet in Prowesstics' Google Drive
 - Anyone with a valid email address plus the common access code can sign in
 - Each email gets its own separate record in the Sheet
 - One admin code opens the Prowesstics view: the response register and Excel export
-- The two codes are held as Apps Script Script Properties, never in the page source
+- The two codes are held in the private Sheet's Settings tab, never in the page source
 
 ## Set up the Google Sheet, one time
 
 1. In Google Drive, create a new Google Sheet, for example "Resource requirement responses"
 2. Extensions, Apps Script. Delete the sample code, paste all of `apps-script/Code.gs`, save
-3. Project Settings (gear icon), Script Properties, add three:
-
-   | Property | Value |
-   |---|---|
-   | ACCESS_PIN | a four digit code for clients |
-   | ADMIN_PIN | a different four digit code for Prowesstics |
-   | TOKEN_SECRET | a long random string |
-
-4. Deploy, New deployment, type Web app
+3. In the toolbar pick the function `setup` and click Run. Review permissions, Allow.
+   This adds a Settings tab to the Sheet and creates the token secret automatically
+4. In the Sheet's Settings tab type the two codes in column B:
+   B1 client access code, B2 Prowesstics admin code. They must differ
+5. Deploy, New deployment, type Web app
    - Execute as: Me
    - Who has access: Anyone
-   - Deploy, authorise with your Google account, copy the Web app URL
-5. Put that URL in `docs/config.js` between the quotes and push to `main`
+   - Deploy, copy the Web app URL
+6. Put that URL in `docs/config.js` between the quotes and push to `main`
 
-ADMIN_PIN must differ from ACCESS_PIN, otherwise every respondent sees every response.
+Codes can also be set as Script Properties ACCESS_PIN and ADMIN_PIN, which take priority
+over the Settings tab. Keep the Sheet private: anyone who can open it can read the codes.
 
 ## Hosting
 
@@ -38,7 +35,7 @@ Live: https://harish-e-g.github.io/prowesstics-resource-requirement/
 
 ## Changing the codes later
 
-Edit the Script Property. It takes effect at once, no redeploy.
+Edit the Settings tab (or Script Property). It takes effect at once, no redeploy.
 
 ## Changing the backend code later
 

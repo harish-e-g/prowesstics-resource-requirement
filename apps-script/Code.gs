@@ -25,7 +25,9 @@ function doPost(e) {
 }
 
 function doGet() {
-  return out_({ ok: true, service: 'prowesstics-resource-requirement' });
+  setup();
+  return out_({ ok: true, service: 'prowesstics-resource-requirement',
+    configured: !!pin_('ACCESS_PIN') && !!pin_('ADMIN_PIN') });
 }
 
 function out_(obj) {
@@ -48,10 +50,41 @@ function route_(req) {
 
 function props_() { return PropertiesService.getScriptProperties(); }
 
+/* The signing secret is made once, on first use, and kept in Script Properties. */
 function secret_() {
-  const s = props_().getProperty('TOKEN_SECRET');
-  if (!s) throw new Error('TOKEN_SECRET is not set in Script Properties');
+  let s = props_().getProperty('TOKEN_SECRET');
+  if (!s) {
+    s = Utilities.getUuid() + Utilities.getUuid();
+    props_().setProperty('TOKEN_SECRET', s);
+  }
   return s;
+}
+
+/* Access codes: Script Properties if set, otherwise the Settings tab of the Sheet
+   (cell B1 = client access code, B2 = Prowesstics admin code). */
+function pin_(name) {
+  const fromProps = props_().getProperty(name);
+  if (fromProps) return String(fromProps).trim();
+  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Settings');
+  if (!sh) return '';
+  const row = name === 'ACCESS_PIN' ? 1 : 2;
+  return String(sh.getRange(row, 2).getValue() || '').trim();
+}
+
+/* Run once from the editor (or it runs on first deploy check) to create the Settings tab. */
+function setup() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sh = ss.getSheetByName('Settings');
+  if (!sh) {
+    sh = ss.insertSheet('Settings');
+    sh.getRange(1, 1, 3, 2).setValues([
+      ['Client access code', ''],
+      ['Prowesstics admin code', ''],
+      ['Type two different 4 digit codes in column B. Keep this Sheet private.', '']
+    ]);
+    sh.setColumnWidth(1, 240);
+  }
+  secret_();
 }
 
 function b64_(str) { return Utilities.base64EncodeWebSafe(str, Utilities.Charset.UTF_8).replace(/=+$/, ''); }
@@ -91,8 +124,9 @@ function auth_(body) {
   const pin = String(body.pin || '').trim();
   if (!EMAIL_RE.test(email)) return { error: 'Enter a valid email address', status: 400 };
 
-  const accessPin = props_().getProperty('ACCESS_PIN') || '';
-  const adminPin = props_().getProperty('ADMIN_PIN') || '';
+  const accessPin = pin_('ACCESS_PIN');
+  const adminPin = pin_('ADMIN_PIN');
+  if (adminPin && adminPin === accessPin) return { error: 'The two codes in Settings must differ', status: 500 };
   if (!accessPin) return { error: 'The form is not configured yet', status: 500 };
 
   let role = null;
