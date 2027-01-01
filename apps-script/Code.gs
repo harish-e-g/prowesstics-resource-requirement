@@ -2,9 +2,9 @@
  * Prowesstics resource requirement form: Google Sheet backend.
  *
  * Paste this whole file into the Sheet's Extensions > Apps Script editor,
- * set the three Script Properties (see SETUP.md) and deploy as a web app.
- * The form on GitHub Pages calls the web app URL. Answers are stored in this
- * Sheet; the access codes stay in Script Properties, never in the page.
+ * run setup() once, type the two codes in the Settings tab and deploy as a
+ * web app (see DEPLOY.md). The form on GitHub Pages calls the web app URL.
+ * Answers are stored in this Sheet; the codes never appear in the page.
  */
 
 const DAY_MS = 24 * 60 * 60 * 1000;
